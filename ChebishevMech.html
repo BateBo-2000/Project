@@ -1,0 +1,351 @@
+
+
+<!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8"/>
+    <link rel="stylesheet" type="text/css" href="mecho.css">
+        <script src="mecho.min.js"></script>
+        <script>
+
+            //сцената
+            let scene
+            //Елементи на механизма
+            let crank, long1_bottom, long1_top, swing
+            //Елементи за красота
+            let pen, crankPillar, swingPillar
+            const scalar = 4 //единица дължина
+            //Контроли
+            let speed = 100    //градуси в секунда
+            let isStarted = true
+            let direction = 1  //1 напред -1 назад
+            
+            //Локално време зависещо от глобалното
+            let localTime = 0
+            let lastTime = 0
+            
+            //За логове
+            let lastPrintTick = -1;
+
+            function main() {
+                //Инициализиране на сцената
+                scene = new Mecho()
+                scene.ground = Mecho.WOOD
+                scene.sky = Mecho.WHITE
+
+                //Start и Stop бутон с две състояния 0 за стоп и 1 за старт (като на ел. уред)
+                StartBtn = button('start', 'SPACE', start, 2, 1)
+                //TimeBtn контролира скоростта. Има 3 степени - бавно, нормално и бързо
+                TimeBtn = button('time', 's', setSpeed, 3, 1)
+                //DirButton контролира посоката на движение на най-малката греда. 0 - напред 1- назад
+                DirBtn = button('next', 'RIGHT', setDirection, 2, 0)
+                //CrankLenBtn контролира дължината на водещата греда. 0 - по къса, 1- нормална, 2 - по дълга
+                CrankLenBtn = button('one', 'z', setCrankLen, 3, 1)
+                //PenButton контролира дали молива пише. 1 - да 0 - не
+                PenButton = button('pencil', 'x', setPen, 2, 1)
+                //ErasePen трие до сега направената следа от молива
+                EraseButton = button('pencil', 'c', restartTrace)
+                //Връща всичко по подразбиране
+                button("toggle", "ENTER", restart)
+                
+                //Водещо рамо
+                crank = beam([0, 0, 3], scalar, 0.5, .3)
+                crank.material = Mecho.METAL
+
+                //Долна дълга част
+                long_bottom = beam([0, 0, 3.6], 2.5*scalar, 0.5, .3)
+                long_bottom.material = Mecho.METAL
+
+                //Горна дълга част
+                long_top = beam([0, 0, 3.6], 2.5*scalar, 0.5, .3)
+                long_top.material = Mecho.METAL
+
+                //Люлеещо се рамо
+                swing = beam([2*scalar, 0, 3], 2.5*scalar, 0.5, .3)
+                swing.material = Mecho.METAL
+
+                //Pillar-и - статични
+                //Хоризонталното разстояние между пиларите е 2*d  
+                crankPillar = pillar([0,0,0], 2.7, 1, 1, 3)
+                crankPillar.material = Mecho.METAL
+                swingPillar = pillar([2*scalar,0,0], 2.7, 1, 1, 3)
+                swingPillar.material = Mecho.METAL
+
+                //Молив на върха на горната дълга част
+                pen = pencil([0, 0, 0])
+                pen.material = Mecho.BLACK
+                pen.down = true  
+
+                //За да постави камерата на ново подразбиране
+                resetView()
+
+                //Анимация
+                scene.onTime = animate
+            }
+
+            
+
+            function animate() {
+                //Изчисляваме локалното време в зависимост от сегашното
+                let currentTime = Mecho.time
+                let deltaTime = currentTime - lastTime
+                lastTime = currentTime
+
+                //За да може да спира
+                if (!isStarted) return
+                localTime += deltaTime
+
+                //Времето
+                let t = localTime
+                
+                //Градусите на завъртане на въртящото рамо crank 0-360
+                let rotAngleInDegrees = (t*speed*direction)%360
+
+                //Движение на въртящото рамо
+                crank.rotS = rotAngleInDegrees
+
+                /*
+                    Геометрично обяснение 
+                    (В папката на проекта има Чертеж.png)
+                    Механизма на чебишов работи чрез 2 триъгълника. Единият триъгълник е образуван от мислената линия d
+                    от началото (center) на swing до края (otherPoint) на crank, дължината на половината от дългата част и дължината на люлеещата се част.
+                    След като намерим дължината на d, реално имаме и трите страни. От тук може да използваме косинусовата теорема за да намерим и трите ъгъла.
+                    Нужни са ни само два от тях - ъглите между страните и d. Понеже на същия ъгъл трябва да завъртим гредата за да съвпадне в анимацията.
+                    Дългата част трябва да се завърти на алфа градуса а люлеещата се част на 180 - бета градуса (понеже бета е пресметнат вътрешно за триъгълика също)
+                    Но има проблем. d не е глобално центрирана на 0 градуса и се мести. За да приведем тези ротации в глобален вид трябва да намерим ъгъла гама,
+                    който е между мислената линия d и друга мислена линия е която е центрирана глобално на 0 градуса, между двата пилара.
+                    За целта се използва отново косинусовата теорема и получаваме ъгъла гама който е offset-a на алфа и бета за да станат глобални ротации.
+                    Но има още един проблем. Косинусовата теорема винаги връща положително число което означава че според тези изчисления d винаги е "нагоре" 
+                    (с положителни градуси) завъртяна в сравнение с e. Което не е така в случая когато края на crank сочи надолу. За това в зависимост от това на къде сочи
+                    гама си сменя знака. После се добавя (или изважда в зависимост от знака) като offset към ъглите алфа и бета. 
+                    И последно. Ъглите се вземат на обратно понеже библиотеката има особенноста че върти градусите на обратно. 
+                    При 0 градуса crank сочи на дясно а при 90 сочи надолу.
+                */
+
+                //Изчисляваме дължините на мислените линии e и d
+                let d = getDistanceBetWeenPoints2D(swing.center, crank.otherPoint)
+                let e = getDistanceBetWeenPoints2D(swing.center, crank.center)      // 0 degrees aligned
+
+                //Смятаме ъгъла между e и d в триъгълника от страни e, d, crank (единствената променлива е d)
+                let gama = getAngleBetweenFirstTwoRad(e,d,crank.length)
+                //Смятаме ъгъла между long и d в триъгълника от страни long, d, swing (единствената променлива е d)
+                let alpha = getAngleBetweenFirstTwoRad(long_bottom.length, d, swing.length)
+                //Смятаме ъгъла между swing и d в триъгълника от страни long,d,swing (единствената променлива е d).
+                //Вземаме ъгъла на обратно понеже сме получили ъгъла от d към swing но искаме от swing към d за да го използваме за завъртане на swing
+                let beta = Math.PI - getAngleBetweenFirstTwoRad(swing.length, d, long_bottom.length) //Понеже го меря на обратно
+
+                //Тук въртим знака на гама и сумираме в зависимост от позицията на crank
+                let longBotRotS
+                if(crank.otherPoint[1] <= 0){   
+                    longBotRotS = alpha + gama  
+                }else{
+                    longBotRotS = alpha - gama
+                }
+                
+                //На обратно понеже системата на библиотеката е обърната
+                long_bottom.rotS = -toDeg(longBotRotS)
+                
+                let swingRotS
+                if(crank.otherPoint[1] <= 0){
+                    swingRotS = beta + gama
+                } else {
+                    swingRotS = beta - gama
+                }
+
+                swing.rotS = -toDeg(swingRotS)
+
+                //Залепване на дългата греда за края на crank
+                long_bottom.center[0] = crank.otherPoint[0] //x
+                long_bottom.center[1] = crank.otherPoint[1] //y
+
+                //Залепване на горната част на дългата греда за края на долната
+                long_top.rotS = long_bottom.rotS
+                long_top.center = long_bottom.otherPoint
+
+                //Местим молива
+                let penCenter = long_top.otherPoint
+                penCenter[2] = 0    //искаме острата част да стои на земята
+                pen.center = penCenter   //Използвам променлива понеже ако пипам координатите директно не се извиква самото писане.     
+                
+                
+                //Аналитична информация
+                let currentTick = Math.floor(Mecho.time * 2); 
+                if (currentTick !== lastPrintTick) {
+                    log();
+                    lastPrintTick = currentTick;
+                }
+            }
+            /**
+             * Превръща радиани в градуси
+             */
+            function toDeg(rad) {
+                return rad * (180 / Math.PI)
+            }
+            /**
+             * Намира ъгъла между страните a и b, ако е дадена и срещуположната страна c
+             */
+            function getAngleBetweenFirstTwoRad(a, b, c) {
+                if(!a || !b || !c){
+                    console.log("Invalid use. A side is missing.")
+                    return 0
+                }
+
+                // Косинусовата теорема
+                let cosValue = (a * a + b * b - c * c) / (2 * a * b)
+                
+                // Защита от математически невъзможни триъгълници (float errors)
+                cosValue = Math.max(-1, Math.min(1, cosValue))
+                
+                return Math.acos(cosValue) // Връща резултат в радиани
+            }
+            /**
+             * Намира разстоянието между две точки в равнината [x, y]
+             */
+            function getDistanceBetWeenPoints2D(p1, p2) {
+                let dx = p1[0] - p2[0]
+                let dy = p1[1] - p2[1]
+                return Math.sqrt(dx * dx + dy * dy)
+            }
+
+            function start(){
+                if(this.state==0){
+                    isStarted = false
+                }else{
+                    isStarted = true
+                } 
+            }
+            function setSpeed(){
+                switch(this.state){
+                    case 0:{speed = 30; break}
+                    case 1:{speed = 100; break}
+                    case 2:{speed = 360; break}
+                }
+            }
+            function setDirection(){
+			    if(this.state==0){
+                    direction = 1 //напред
+                }else{
+                    direction = -1 //назад
+                }
+		    }
+            function setCrankLen(){
+                
+                let carnkLenScale
+
+                switch(this.state){
+
+                    case 0:{carnkLenScale = 0.5; break}
+                    case 1:{carnkLenScale = 1; break}
+                    case 2:{carnkLenScale = 1.5; break}
+                }
+
+                crank.length = scalar*carnkLenScale
+            }
+            function setPen(){
+                if(this.state == 1){
+                    pen.down = true    //Не разбрах дали трябва да ползвам и двете
+                    //pen.up = false     //и ако да защо
+                }else{
+                    pen.down = false
+                    //pen.up = true
+                }
+            }
+            function restart(){
+
+                console.log("\n*** Restarting animation: ***\n")
+
+                // Рестартираме времето на нула
+                Mecho.time = 0
+                
+                //Връща състоянието на камерата
+                resetView()
+                console.log("Viewpoint reset complete.")
+
+                //Връща състоянието на бутоните
+                resetMechoButton(StartBtn,1)
+                resetMechoButton(TimeBtn,1)
+                resetMechoButton(DirBtn,0)
+                resetMechoButton(CrankLenBtn,1)
+
+                //Трие молива
+                restartTrace()
+
+                //Рестартира времето
+                localTime = 0 
+                lastTime = Mecho.time
+
+                console.log("\n*** Animation restarted. ***\n")
+            }
+
+            /* 
+                ***ФУНКЦИЯ КОЯТО МОЖЕ ДА ДОБАВИТЕ В БИБЛИОТЕКАТА***
+                Функция за чистене на нарисуваното от молива.
+            */
+
+            function restartTrace() {
+                Mecho.lastContext.traceletList = []
+                pen.trace = undefined
+                Mecho.Tracelet.vertices = 0
+            }
+
+            /* 
+                ***ФУНКЦИЯ КОЯТО МОЖЕ ДА ДОБАВИТЕ В БИБЛИОТЕКАТА***
+                Функция за рестарт на камерата към началните настройки от конструктора.
+            */
+            function resetView(defaultDistance = 50) {
+                if (!scene || !scene.viewObject) return
+
+                //както в конструктора (мисля че е конструктор)
+                scene.viewObject.mDistance = defaultDistance
+                scene.viewObject.mAlpha = 3.14
+                scene.viewObject.mBeta = 0.3
+
+                scene.viewObject.dAlpha = 0
+                scene.viewObject.dBeta = 0
+
+                scene.viewObject.mEye = [0, 0, 0]
+                scene.viewObject.mTarget = [scalar, 2*scalar, 3]
+                scene.viewObject.mUp = [0, 0, 1]
+
+                scene.viewObject.dirtyA = true
+                scene.viewObject.dirtyP = true
+
+                scene.viewObject.follow = undefined
+            }
+
+            /*
+                ***ФУНКЦИЯ КОЯТО МОЖЕ ДА ДОБАВИТЕ В БИБЛИОТЕКАТА***
+                Връща бутона в начално състояние (и вика eventHandler)
+            */
+            function resetMechoButton(btn, targetState = 0) {
+                if(!button) return
+
+                if (btn.statpan) {
+                    btn.state = targetState
+                    for (let i = 0; i < btn.statpan.children.length; i++) {
+                        btn.statpan.children[i].setAttribute('checked', 'false')
+                    }
+                    if (btn.statpan.children[targetState]) {
+                        btn.statpan.children[targetState].setAttribute('checked', 'true')
+                    }
+
+                    if (btn.handler) {
+                        btn.handler()
+                    }
+                }
+            }
+
+            //#bonus понеже няма да ми стигне времето за робот. Принтирам полезна информация за исзледване на механизма
+            function log() {
+                console.log("—".repeat(50))
+                console.log("Mecho time: "+ Mecho.time + " Local time: " + localTime)
+                console.log("Crank:\n"+"Center: "+crank.center+ " End: "+ crank.otherPoint + " RotS: "+ crank.rotS)
+                console.log("Swing:\n"+"Center: "+swing.center+ " End: "+ swing.otherPoint + " RotS: "+ swing.rotS)
+                console.log("Long:\n"+"Center: "+long_bottom.center+ " End: "+ long_top.otherPoint + " RotS: "+ long_bottom.rotS)
+            }
+
+        </script>
+    </head>
+
+    <body onload="main()"></body>
+</html>
